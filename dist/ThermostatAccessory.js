@@ -65,9 +65,14 @@ class ThermostatAccessory extends Accessory_1.Accessory {
         this.device.onTargetTemperatureRangeChanged = this.handleTargetTemperatureRangeUpdate.bind(this);
         this.device.onHumidityChanged = this.handleCurrentRelativeHumidityUpdate.bind(this);
         this.device.onHvacChanged = this.handleCurrentHeatingCoolingStateUpdate.bind(this);
-        this.device.onModeChanged = this.handleTargetHeatingCoolingStateUpdate.bind(this);
-        this.device.onEcoChanged = this.handleEcoUpdate.bind(this);
-        void this.initialize();
+        // These two are async and the device fires them without awaiting, so their errors must be
+        // caught here: an unhandled rejection can stop the whole Homebridge process on Node 15+.
+        this.device.onModeChanged = mode => this.logFailure('Mode update', this.handleTargetHeatingCoolingStateUpdate(mode));
+        this.device.onEcoChanged = eco => this.logFailure('Eco update', this.handleEcoUpdate(eco));
+        this.logFailure('Initial sync', this.initialize());
+    }
+    logFailure(what, task) {
+        task.catch(error => this.log.error(`${what} failed: ${error instanceof Error ? error.message : error}`, this.accessory.displayName));
     }
     async initialize() {
         await this.setupEvents();
