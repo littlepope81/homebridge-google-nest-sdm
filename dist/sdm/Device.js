@@ -8,23 +8,52 @@ const lodash_1 = __importDefault(require("lodash"));
 const ApiError_1 = require("./ApiError");
 class Device {
     constructor(smartdevicemanagement, device, log) {
+        // Google's timestamp of the event each trait was last updated from.
+        this.traitUpdatedAt = {};
         this.smartdevicemanagement = smartdevicemanagement;
         this.device = device;
         this.lastRefresh = Date.now();
+        this.stateFetchedAt = this.lastRefresh;
         const parent = lodash_1.default.find(device.parentRelations, relation => relation.displayName);
         this.displayName = parent === null || parent === void 0 ? void 0 : parent.displayName;
         this.log = log;
     }
     event(event) {
-        if (event.resourceUpdate && event.resourceUpdate.traits) {
-            const traitEvent = event;
-            lodash_1.default.forEach(traitEvent.resourceUpdate.traits, (value, key) => {
-                if (this.device.traits)
-                    this.device.traits[key] = value;
-            });
-        }
+        this.applyTraitUpdates(event);
     }
     ;
+    /**
+     * Stores the trait values an event carries and returns the ones it stored. Pub/Sub redelivers
+     * events late and out of order: after the bridge was down for five days, it replayed that whole
+     * backlog on reconnect, and storing it set thermostats back to days-old setpoints. So a value is
+     * skipped when it is older than the last full fetch of the device, which already reflects it,
+     * or older than the value already stored for that trait.
+     */
+    applyTraitUpdates(event) {
+        var _a;
+        const traits = (_a = event.resourceUpdate) === null || _a === void 0 ? void 0 : _a.traits;
+        const applied = {};
+        if (!traits || !this.device.traits)
+            return applied;
+        // An unparseable timestamp can't be ordered, so it is applied as before.
+        const at = new Date(event.timestamp).getTime();
+        const skipped = [];
+        lodash_1.default.forEach(traits, (value, key) => {
+            var _a;
+            if (!Number.isNaN(at)) {
+                if (at < this.stateFetchedAt - Device.EVENT_CLOCK_SKEW_MS || at < ((_a = this.traitUpdatedAt[key]) !== null && _a !== void 0 ? _a : -Infinity)) {
+                    skipped.push(key);
+                    return;
+                }
+                this.traitUpdatedAt[key] = at;
+            }
+            this.device.traits[key] = value;
+            applied[key] = value;
+        });
+        if (skipped.length)
+            this.log.debug(`Ignoring out-of-date ${skipped.join(', ')} from an event at ${event.timestamp}.`, this.getDisplayName());
+        return applied;
+    }
     /**
      * The user-assigned device name from the Info trait, or null when unset.
      * Renames in the Google Home app land HERE (Info.customName) — the
@@ -57,8 +86,12 @@ class Device {
             this.log.debug(`Request for device info for ${this.getDisplayName()} had value ${JSON.stringify(response.data)}`);
             this.device = response.data;
             this.lastRefresh = Date.now();
+            this.stateFetchedAt = this.lastRefresh;
         }
         catch (error) {
+            // Try again in a few minutes rather than on the very next read, which would hit an API
+            // that is already refusing (often with a 429) once for every characteristic HomeKit reads.
+            this.lastRefresh = Date.now() - Device.REFRESH_INTERVAL_MS + Device.REFRESH_RETRY_MS;
             if ((0, ApiError_1.isRateLimited)(error)) {
                 this.log.error(`Google rate-limited the GetDevice API (HTTP 429). Device state is refreshed periodically; the cached state is used until this clears — usually within a minute.`, this.getDisplayName());
             }
@@ -70,11 +103,13 @@ class Device {
     async getTrait(name) {
         var _a, _b;
         const howLongAgo = Date.now() - this.lastRefresh;
-        //Events will update traits as necessary
-        //no need to refresh more than once per day
-        if (howLongAgo > 1000 * 60 * 60 * 24) {
-            await this.refresh();
+        // Events keep the traits current, so a full refresh is only a once-a-day safety net. It runs
+        // in the background: the cached traits are answered at once, because HomeKit reads arrive in
+        // bursts and each one waiting on Google made them slow. One refresh is shared by every read
+        // that finds it due; before, each read started its own and the burst drew 429s.
+        if (howLongAgo > Device.REFRESH_INTERVAL_MS && !this.refreshing) {
             this.log.debug(`Last refresh for ${this.getDisplayName()} was ${howLongAgo / 1000}s, refreshing.`);
+            this.refreshing = this.refresh().finally(() => this.refreshing = undefined);
         }
         const value = ((_a = this.device) === null || _a === void 0 ? void 0 : _a.traits) ? (_b = this.device) === null || _b === void 0 ? void 0 : _b.traits[name] : null;
         //this.log.debug(`Request for trait ${name} had value ${JSON.stringify(value)}`, this.getDisplayName());
@@ -113,4 +148,8 @@ class Device {
     }
 }
 exports.Device = Device;
+Device.REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+Device.REFRESH_RETRY_MS = 5 * 60 * 1000;
+// Allowance for the bridge's clock running ahead of Google's when comparing event timestamps.
+Device.EVENT_CLOCK_SKEW_MS = 60 * 1000;
 //# sourceMappingURL=Device.js.map

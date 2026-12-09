@@ -52,11 +52,11 @@ class Thermostat extends Device_1.Device {
         await this.ecoDisablePromise;
     }
     event(event) {
-        super.event(event);
-        lodash_1.default.forEach(event.resourceUpdate.traits, (value, key) => {
+        // Only the values actually stored are passed on to HomeKit; out-of-date ones are dropped.
+        lodash_1.default.forEach(this.applyTraitUpdates(event), (value, key) => {
             switch (key) {
                 case Traits.Constants.ThermostatTemperatureSetpoint:
-                    const setpoint = event.resourceUpdate.traits[Traits.Constants.ThermostatTemperatureSetpoint];
+                    const setpoint = value;
                     if (setpoint.coolCelsius === undefined && setpoint.heatCelsius === undefined)
                         return;
                     this.getMode()
