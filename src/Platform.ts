@@ -201,9 +201,11 @@ export class Platform implements DynamicPlatformPlugin {
                         ?.setCharacteristic(this.api.hap.Characteristic.Name, desiredName);
                 }
 
-                // if you need to update the accessory.context then you should run `api.updatePlatformAccessories`. eg.:
-                deviceInfo.existingAccessory.context.device = deviceInfo.device;
-                this.api.updatePlatformAccessories([deviceInfo.existingAccessory]);
+                // Older versions stored the device here. Nothing reads it, and Homebridge writes the
+                // context to the accessory cache on disk, where it carried the Google API client
+                // and with it the OAuth client secret and refresh token. Drop it from caches that
+                // still have it; the update below saves the cache without it.
+                delete deviceInfo.existingAccessory.context.device;
 
                 switch (deviceInfo.category) {
                     case this.api.hap.Categories.VIDEO_DOORBELL:
@@ -252,7 +254,6 @@ export class Platform implements DynamicPlatformPlugin {
     private getPlatformAccessory(device: Device, name: string, uuid: string, category: Categories) {
         this.log.info('Adding new accessory:', name);
         const accessory = new this.api.platformAccessory(name || "Unknown Name", uuid, category);
-        accessory.context.device = device;
         return accessory;
     }
 }
