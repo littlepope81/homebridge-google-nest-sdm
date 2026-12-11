@@ -50,6 +50,11 @@ class FakeSource {
         return this.subscribe(subscriber);
     }
 
+    subscribeCaughtUp(subscriber, ready) {
+        this.catchUpCalls = (this.catchUpCalls ?? []).concat({subscriber, ready});
+        return this.subscribe(subscriber);
+    }
+
     getParameterSets() {
         return this.parameterSets;
     }
@@ -173,6 +178,22 @@ test('replay subscription uses the same health and consumer accounting', async (
 
     unsubscribe();
     assert.strictEqual(source.consumerCount, 0);
+    await shared.shutdown();
+});
+
+test('a live view catches up through a healthy source, and counts as a consumer', async () => {
+    const {shared, sources} = makeShared();
+    const ready = Promise.resolve(true);
+    assert.strictEqual(shared.subscribeCaughtUp(subscriber(), ready), undefined);
+    shared.setWanted(true);
+    await flush();
+    sources[0].lastRtpAt = Date.now();
+    const unsubscribe = shared.subscribeCaughtUp(subscriber(), ready);
+
+    assert.strictEqual(sources[0].catchUpCalls[0].ready, ready);
+    assert.strictEqual(sources[0].consumerCount, 1);
+    unsubscribe();
+    assert.strictEqual(sources[0].consumerCount, 0);
     await shared.shutdown();
 });
 

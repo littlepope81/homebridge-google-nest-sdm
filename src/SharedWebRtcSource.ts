@@ -7,6 +7,7 @@ export interface SourceLike {
     stop(): Promise<void>;
     subscribe(subscriber: RtpSubscriber): () => void;
     subscribeWithReplay(subscriber: RtpSubscriber, targetMs: number, ready: Promise<boolean>): () => void;
+    subscribeCaughtUp(subscriber: RtpSubscriber, ready: Promise<boolean>): () => void;
     getParameterSets(): RtpParameterSets | undefined;
     attachConsumer(): () => void;
 }
@@ -65,6 +66,10 @@ export class SharedWebRtcSource {
         ready: Promise<boolean>
     ): (() => void) | undefined {
         return this.subscribeHealthy(source => source.subscribeWithReplay(subscriber, targetMs, ready));
+    }
+
+    subscribeCaughtUp(subscriber: RtpSubscriber, ready: Promise<boolean>): (() => void) | undefined {
+        return this.subscribeHealthy(source => source.subscribeCaughtUp(subscriber, ready));
     }
 
     getParameterSets(): RtpParameterSets | undefined {

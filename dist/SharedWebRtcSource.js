@@ -41,6 +41,9 @@ class SharedWebRtcSource {
     subscribeWithReplay(subscriber, targetMs, ready) {
         return this.subscribeHealthy(source => source.subscribeWithReplay(subscriber, targetMs, ready));
     }
+    subscribeCaughtUp(subscriber, ready) {
+        return this.subscribeHealthy(source => source.subscribeCaughtUp(subscriber, ready));
+    }
     getParameterSets() {
         var _a;
         return this.running ? (_a = this.source) === null || _a === void 0 ? void 0 : _a.getParameterSets() : undefined;

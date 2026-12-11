@@ -218,34 +218,40 @@ class WebRtcNestStreamer extends NestStreamer {
         const videoPort = await (0, pick_port_1.default)(options);
         if (this.shared && this.teardownRequested)
             throw new Error('Nest stream initialization completed after teardown was requested.');
+        const attachedAt = Date.now();
+        let sawVideo = false;
         const subscriber = {
             onAudio: (packet) => {
                 this.udp.send(packet, audioPort, "127.0.0.1");
             },
             onVideo: (packet) => {
+                if (!sawVideo) {
+                    sawVideo = true;
+                    if (this.shared)
+                        this.log.debug(`[attach +${Date.now() - attachedAt}ms] first video sent to FFmpeg`, this.displayName);
+                }
                 this.captureVideo(packet);
                 this.udp.send(packet, videoPort, "127.0.0.1");
             }
         };
         if (this.shared) {
-            if (this.replayMs === undefined) {
-                this.unsubscribe = this.shared.subscribe(subscriber);
+            let resolveReady;
+            const ready = new Promise(resolve => resolveReady = resolve);
+            // A recording names how much history it wants; a live view wants to open on the
+            // newest keyframe and be current.
+            this.unsubscribe = this.replayMs === undefined
+                ? this.shared.subscribeCaughtUp(subscriber, ready)
+                : this.shared.subscribeWithReplay(subscriber, this.replayMs, ready);
+            if (this.unsubscribe) {
+                const abort = new AbortController();
+                this.listenerAbort = abort;
+                void waitForUdpListener(videoPort, 3000, abort.signal).then(resolveReady).finally(() => {
+                    if (this.listenerAbort === abort)
+                        this.listenerAbort = undefined;
+                });
             }
             else {
-                let resolveReady;
-                const ready = new Promise(resolve => resolveReady = resolve);
-                this.unsubscribe = this.shared.subscribeWithReplay(subscriber, this.replayMs, ready);
-                if (this.unsubscribe) {
-                    const abort = new AbortController();
-                    this.listenerAbort = abort;
-                    void waitForUdpListener(videoPort, 3000, abort.signal).then(resolveReady).finally(() => {
-                        if (this.listenerAbort === abort)
-                            this.listenerAbort = undefined;
-                    });
-                }
-                else {
-                    resolveReady(false);
-                }
+                resolveReady(false);
             }
             if (this.unsubscribe)
                 this.log.debug('Attached to always-on stream.', this.displayName);

@@ -8,6 +8,7 @@ import {
     ReceiverEstimatedMaxBitrate
 } from "werift";
 import {Config} from "./Config";
+import {CatchUp} from "./CatchUp";
 import {containsKeyframe, buildFirFeedback, containsParameterSet, parameterSets} from "./H264";
 import {RtpPacketFilter} from "./RtpPacketFilter";
 import {RtpReplay} from "./RtpReplay";
@@ -77,6 +78,7 @@ export class WebRtcSource {
     // Mac they arrive ~10s into every view asking for ~132kbps, which would cap
     // the camera at a fraction of what the network can carry.
     private static readonly ACTIVE_BITRATE = 4_000_000;
+    private static readonly CATCH_UP_MAX_BYTES = 1024 * 1024;
     private static readonly FIRST_RTP_TIMEOUT_MS = 30_000;
     private rembBitrate = WebRtcSource.ACTIVE_BITRATE;
     private pc: RTCPeerConnection | undefined;
@@ -110,6 +112,7 @@ export class WebRtcSource {
     private parameterSetCandidateTimestamp: number | undefined;
     private parameterSetCandidatePacket: Buffer | undefined;
     private lastBufferedKeyframeTimestamp: number | undefined;
+    private awaitingKeyframeSince: number | undefined;
     public lastRtpAt: number | undefined;
 
     constructor(
@@ -163,12 +166,59 @@ export class WebRtcSource {
         };
     }
 
+    /** Opens a live view on the newest buffered keyframe, caught up to the present. */
+    subscribeCaughtUp(subscriber: RtpSubscriber, ready: Promise<boolean>): () => void {
+        const snapshot = this.ring?.snapshot(0, Date.now());
+        if (!snapshot) {
+            this.log.debug('No buffered keyframe; attaching live.', this.displayName);
+            return this.fanout.subscribe(subscriber);
+        }
+
+        const catchUp = new CatchUp(snapshot);
+        const bytes = catchUp.entries.reduce((total, entry) => total + entry.packet.length, 0);
+        if (bytes > WebRtcSource.CATCH_UP_MAX_BYTES) {
+            this.log.debug(`Too much video since the last keyframe (${bytes} bytes); attaching live.`, this.displayName);
+            return this.fanout.subscribe(subscriber);
+        }
+
+        this.log.debug(
+            `Opening on a ${((this.ring?.chosenAgeMs ?? 0) / 1000).toFixed(1)}s old keyframe `
+            + `(${catchUp.entries.length} packets, ${Math.round(bytes / 1024)} KiB).`,
+            this.displayName
+        );
+        const options = {
+            // Twice the recording rate, which the same FFmpeg overflow test also found clean:
+            // here somebody is waiting.
+            batchBytes: 8 * 1024,
+            onFallback: (reason: string) => this.log.debug(`Live view catch-up abandoned: ${reason}`, this.displayName),
+            onError: (error: any) => this.log.debug(
+                'Live view catch-up subscriber failed.', error?.message ?? error, this.displayName)
+        };
+        // Both start from this moment, so they stay in sync, but audio does not wait behind
+        // the burst of video: FFmpeg can hold its output until it has some of each.
+        const video = new RtpReplay(subscriber, catchUp.entries, ready, options);
+        const audio = new RtpReplay(subscriber, [], ready, options);
+        const unsubscribeLive = this.fanout.subscribe({
+            onAudio: packet => audio.push({kind: 'audio', packet, arrivalMs: Date.now()}),
+            onVideo: packet => video.push({kind: 'video', packet: catchUp.adjust(packet), arrivalMs: Date.now()})
+        });
+        let subscribed = true;
+        return () => {
+            if (!subscribed) return;
+            subscribed = false;
+            video.unsubscribe();
+            audio.unsubscribe();
+            unsubscribeLive();
+        };
+    }
+
     getParameterSets(): RtpParameterSets | undefined {
         return this.sps && this.pps ? {sps: this.sps, pps: this.pps} : undefined;
     }
 
     attachConsumer(): () => void {
         this.consumerCount++;
+        this.awaitingKeyframeSince = Date.now();
         if (this.options.persistent && this.consumerCount === 1 && !this.teardownRequested) {
             this.rembBitrate = WebRtcSource.ACTIVE_BITRATE;
             if (this.videoTransceiver && this.videoTrack)
@@ -528,6 +578,12 @@ export class WebRtcSource {
                     let keyframeStart = false;
                     if (isKeyframe && rtp.header.timestamp !== this.lastBufferedKeyframeTimestamp) {
                         this.lastBufferedKeyframeTimestamp = rtp.header.timestamp;
+                        // What a viewer would have waited without the buffered keyframe.
+                        if (this.awaitingKeyframeSince !== undefined) {
+                            this.log.debug(`[attach +${Date.now() - this.awaitingKeyframeSince}ms] `
+                                + 'next keyframe from the camera', this.displayName);
+                            this.awaitingKeyframeSince = undefined;
+                        }
                         const candidate = this.parameterSetCandidateTimestamp === rtp.header.timestamp
                             ? this.parameterSetCandidatePacket
                             : undefined;
