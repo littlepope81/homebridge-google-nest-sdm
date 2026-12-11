@@ -28,7 +28,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SmartDeviceManagement = void 0;
 const lodash_1 = __importDefault(require("lodash"));
-const google = __importStar(require("googleapis"));
+const google_auth_library_1 = require("google-auth-library");
+const SdmClient_1 = require("./SdmClient");
 const ApiError_1 = require("./ApiError");
 const pubsub = __importStar(require("@google-cloud/pubsub"));
 const Camera_1 = require("./Camera");
@@ -42,14 +43,12 @@ class SmartDeviceManagement {
         this.reconnectDelay = SmartDeviceManagement.RECONNECT_MIN_MS;
         this.consecFails = 0; // consecutive setup/reconnect failures, reset on healthy traffic; throttles the warn
         this.log = log;
-        this.oauth2Client = new google.Auth.OAuth2Client(config.clientId, config.clientSecret);
+        this.oauth2Client = new google_auth_library_1.OAuth2Client(config.clientId, config.clientSecret);
         this.projectId = config.projectId;
         this.oauth2Client.setCredentials({
             refresh_token: config.refreshToken
         });
-        this.smartdevicemanagement = new google.smartdevicemanagement_v1.Smartdevicemanagement({
-            auth: this.oauth2Client
-        });
+        this.smartdevicemanagement = new SdmClient_1.SdmClient(this.oauth2Client);
         try {
             this.pubSubClient = new pubsub.PubSub({
                 //use GCP project ID if it's present

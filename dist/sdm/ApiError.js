@@ -1,10 +1,9 @@
 "use strict";
-// Helpers for logging errors from the Google SDM API (googleapis / GaxiosError)
-// and the event-image fetch (axios) WITHOUT leaking credentials.
+// Helpers for logging errors from the Google SDM API (GaxiosError) WITHOUT
+// leaking credentials.
 //
-// Both libraries attach the full outgoing request to the error they throw,
-// including the `Authorization` header — a live OAuth Bearer token for SDM
-// calls, or the `Basic` image token for the event-image fetch. As a result
+// Gaxios attaches the full outgoing request to the error it throws, which can
+// include the `Authorization` header — a live OAuth Bearer token. As a result
 // `JSON.stringify(error)` writes that credential straight into the Homebridge
 // log, which users routinely paste into GitHub issues. Never stringify one of
 // these errors; use describeApiError() to log a short, safe summary instead.
@@ -13,7 +12,7 @@ exports.isRateLimited = isRateLimited;
 exports.describeApiError = describeApiError;
 /**
  * True when an error is Google's rate-limit response (HTTP 429 /
- * RESOURCE_EXHAUSTED). Works for both GaxiosError and axios error shapes.
+ * RESOURCE_EXHAUSTED). Reads the GaxiosError shape.
  */
 function isRateLimited(error) {
     var _a, _b, _c, _d;
@@ -24,7 +23,7 @@ function isRateLimited(error) {
     return /rate limit|RESOURCE_EXHAUSTED/i.test(message);
 }
 /**
- * A short, credential-free description of a Google/axios error, safe to log.
+ * A short, credential-free description of a Google API error, safe to log.
  *
  * Reads only known scalar fields (HTTP status and the API's own error message);
  * it deliberately never touches `config`, `headers`, or the raw error object,

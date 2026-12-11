@@ -1,12 +1,12 @@
-import * as google from "googleapis";
+import {SdmClient, SdmDevice} from "./SdmClient";
 import * as Events from './Events';
 import {Logger} from "homebridge";
 import _ from "lodash";
 import {describeApiError, isRateLimited} from "./ApiError";
 
 export abstract class Device {
-    protected smartdevicemanagement: google.smartdevicemanagement_v1.Smartdevicemanagement;
-    protected device: google.smartdevicemanagement_v1.Schema$GoogleHomeEnterpriseSdmV1Device;
+    protected smartdevicemanagement: SdmClient;
+    protected device: SdmDevice;
     protected lastRefresh: number;
     private refreshing: Promise<void> | undefined;
     private static readonly REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -19,14 +19,14 @@ export abstract class Device {
     private readonly traitUpdatedAt: {[trait: string]: number} = {};
     protected displayName: string|null|undefined;
     protected log: Logger;
-    constructor(smartdevicemanagement: google.smartdevicemanagement_v1.Smartdevicemanagement,
-                device: google.smartdevicemanagement_v1.Schema$GoogleHomeEnterpriseSdmV1Device,
+    constructor(smartdevicemanagement: SdmClient,
+                device: SdmDevice,
                 log: Logger) {
         this.smartdevicemanagement = smartdevicemanagement;
         this.device = device;
         this.lastRefresh = Date.now();
         this.stateFetchedAt = this.lastRefresh;
-        const parent = <google.smartdevicemanagement_v1.Schema$GoogleHomeEnterpriseSdmV1ParentRelation|undefined>_.find(device.parentRelations, relation => relation.displayName);
+        const parent = device.parentRelations?.find(relation => relation.displayName);
         this.displayName = parent?.displayName;
         this.log = log;
     }
@@ -135,13 +135,9 @@ export abstract class Device {
         this.log.debug(`Executing command ${name} with parameters ${JSON.stringify(params)}`, this.getDisplayName());
         try {
             const response = await this.smartdevicemanagement.enterprises.devices.executeCommand({
-                name: this.device?.name || undefined,
+                name: this.getName(),
                 requestBody: {
                     command: name,
-                    // The cast satisfies TypeScript 5, which (unlike 4.4) will not accept an
-                    // unconstrained generic where googleapis asks for an object. Without it the
-                    // whole executeCommand overload fails to resolve, and the knock-on effect is
-                    // that response.data appears not to exist at all.
                     params: params as { [key: string]: any } | undefined
                 }
             });

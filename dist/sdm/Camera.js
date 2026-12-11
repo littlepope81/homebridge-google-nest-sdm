@@ -31,7 +31,6 @@ const Device_1 = require("./Device");
 const Events = __importStar(require("./Events"));
 const Events_1 = require("./Events");
 const Commands = __importStar(require("./Commands"));
-const axios_1 = __importDefault(require("axios"));
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const lodash_1 = __importDefault(require("lodash"));
@@ -86,14 +85,14 @@ class Camera extends Device_1.Device {
             });
             if (!generateResponse)
                 return;
-            const imageResponse = await axios_1.default.get(generateResponse.url, {
+            const imageResponse = await fetch(generateResponse.url, {
                 headers: {
                     'Authorization': 'Basic ' + generateResponse.token
-                },
-                responseType: 'text',
-                responseEncoding: 'base64'
+                }
             });
-            this.image = Buffer.from(imageResponse.data, 'base64');
+            if (!imageResponse.ok)
+                throw new Error(`HTTP ${imageResponse.status}`);
+            this.image = Buffer.from(await imageResponse.arrayBuffer());
             setTimeout(() => this.image = null, 10000);
         }
         catch (error) {

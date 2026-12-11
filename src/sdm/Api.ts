@@ -1,5 +1,6 @@
 import _ from 'lodash';
-import * as google from 'googleapis';
+import {OAuth2Client} from 'google-auth-library';
+import {SdmClient} from './SdmClient';
 import {describeApiError} from "./ApiError";
 import * as pubsub from '@google-cloud/pubsub';
 import {Logger} from 'homebridge';
@@ -13,8 +14,8 @@ import {UnknownDevice} from "./UnknownDevice";
 import {Display} from "./Display";
 
 export class SmartDeviceManagement {
-    private oauth2Client: google.Auth.OAuth2Client;
-    private smartdevicemanagement: google.smartdevicemanagement_v1.Smartdevicemanagement;
+    private oauth2Client: OAuth2Client;
+    private smartdevicemanagement: SdmClient;
     private pubSubClient: pubsub.PubSub | undefined;
     private subscription: pubsub.Subscription | undefined;
     private projectId: string;
@@ -32,7 +33,7 @@ export class SmartDeviceManagement {
     constructor(config: Config, log: Logger) {
         this.log = log;
 
-        this.oauth2Client = new google.Auth.OAuth2Client(
+        this.oauth2Client = new OAuth2Client(
             config.clientId,
             config.clientSecret
         );
@@ -40,9 +41,7 @@ export class SmartDeviceManagement {
         this.oauth2Client.setCredentials({
             refresh_token: config.refreshToken
         });
-        this.smartdevicemanagement = new google.smartdevicemanagement_v1.Smartdevicemanagement({
-            auth: this.oauth2Client
-        });
+        this.smartdevicemanagement = new SdmClient(this.oauth2Client);
 
         try {
             this.pubSubClient = new pubsub.PubSub({

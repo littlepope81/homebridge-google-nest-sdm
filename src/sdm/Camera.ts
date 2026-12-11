@@ -5,7 +5,6 @@ import * as Events from './Events';
 import {ResourceEventEvent, ThreadStateType} from './Events';
 import * as Commands from './Commands';
 import {CameraLiveStream_GenerateWebRtcStream} from './Commands';
-import axios from 'axios';
 import fs from "fs";
 import path from "path";
 import _ from "lodash";
@@ -71,14 +70,14 @@ export class Camera extends Device {
 
             if (!generateResponse) return;
 
-            const imageResponse = await axios.get(generateResponse.url, {
+            const imageResponse = await fetch(generateResponse.url, {
                 headers: {
                     'Authorization': 'Basic ' + generateResponse.token
-                },
-                responseType: 'text',
-                responseEncoding: 'base64'
+                }
             });
-            this.image = Buffer.from(imageResponse.data, 'base64');
+            if (!imageResponse.ok)
+                throw new Error(`HTTP ${imageResponse.status}`);
+            this.image = Buffer.from(await imageResponse.arrayBuffer());
             setTimeout(() => this.image = null, 10000);
         } catch (error: any) {
             this.log.error(`Could not execute event image GET request: ${describeApiError(error)}`, this.getDisplayName());

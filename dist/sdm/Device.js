@@ -8,13 +8,14 @@ const lodash_1 = __importDefault(require("lodash"));
 const ApiError_1 = require("./ApiError");
 class Device {
     constructor(smartdevicemanagement, device, log) {
+        var _a;
         // Google's timestamp of the event each trait was last updated from.
         this.traitUpdatedAt = {};
         this.smartdevicemanagement = smartdevicemanagement;
         this.device = device;
         this.lastRefresh = Date.now();
         this.stateFetchedAt = this.lastRefresh;
-        const parent = lodash_1.default.find(device.parentRelations, relation => relation.displayName);
+        const parent = (_a = device.parentRelations) === null || _a === void 0 ? void 0 : _a.find(relation => relation.displayName);
         this.displayName = parent === null || parent === void 0 ? void 0 : parent.displayName;
         this.log = log;
     }
@@ -116,17 +117,12 @@ class Device {
         return value;
     }
     async executeCommand(name, params, throwOnError = false) {
-        var _a;
         this.log.debug(`Executing command ${name} with parameters ${JSON.stringify(params)}`, this.getDisplayName());
         try {
             const response = await this.smartdevicemanagement.enterprises.devices.executeCommand({
-                name: ((_a = this.device) === null || _a === void 0 ? void 0 : _a.name) || undefined,
+                name: this.getName(),
                 requestBody: {
                     command: name,
-                    // The cast satisfies TypeScript 5, which (unlike 4.4) will not accept an
-                    // unconstrained generic where googleapis asks for an object. Without it the
-                    // whole executeCommand overload fails to resolve, and the knock-on effect is
-                    // that response.data appears not to exist at all.
                     params: params
                 }
             });
