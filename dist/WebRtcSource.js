@@ -530,7 +530,7 @@ class WebRtcSource {
         this.mark('sending offer to Nest (GenerateWebRtcStream)');
         const streamInfo = await this.camera.generateStream(offer.sdp);
         if (!streamInfo) {
-            throw new Error(`Unable to start stream for ${this.camera.getDisplayName()}: no response from the Nest API (this is usually rate limiting — see the error above).`);
+            throw new Error(`Unable to start stream for ${this.camera.getDisplayName()}: Google answered without stream details.`);
         }
         this.mark('received answer from Nest');
         this.token = streamInfo.mediaSessionId;

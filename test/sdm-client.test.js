@@ -101,3 +101,71 @@ test('an event image is fetched byte for byte, and a failed one is logged', asyn
     });
 });
 
+
+const webRtcCamera = (client, log) => new Camera(client, {
+    name: 'enterprises/p/devices/d',
+    traits: {'sdm.devices.traits.CameraLiveStream': {supportedProtocols: ['WEB_RTC']}},
+    parentRelations: [{displayName: 'Front Door'}]
+}, log);
+const quietLog = {debug() {}, info() {}, warn() {}, error() {}};
+
+test('a refused stream reports Google\'s reason and is not requested again for a while', async () => {
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    try {
+        await withServer(() => googleError(400, 'FAILED_PRECONDITION', 'The camera is not available for streaming.'), async ({client, requests}) => {
+            const camera = webRtcCamera(client, quietLog);
+            await assert.rejects(camera.generateStream('offer'), /Front Door Camera: HTTP 400: The camera is not available for streaming\./);
+            assert.strictEqual(requests.length, 1);
+
+            now += 3000;
+            await assert.rejects(camera.generateStream('offer'), /refused one 3s ago .*not asking again for 7s/);
+            assert.strictEqual(requests.length, 1);
+
+            now += Camera.STREAM_REFUSED_WAIT_MS;
+            await assert.rejects(camera.generateStream('offer'), /HTTP 400/);
+            assert.strictEqual(requests.length, 2);
+        });
+    } finally {
+        Date.now = realNow;
+    }
+});
+
+test('a rate-limited stream waits longer, and a success clears the wait', async () => {
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    let limited = true;
+    try {
+        await withServer(() => limited
+            ? googleError(429, 'RESOURCE_EXHAUSTED', 'Rate limited for the command.')
+            : {json: {results: {answerSdp: 'answer', mediaSessionId: 'm', expiresAt: 'x'}}}, async ({client, requests}) => {
+            const camera = webRtcCamera(client, quietLog);
+            await assert.rejects(camera.generateStream('offer'), /HTTP 429/);
+            now += Camera.STREAM_REFUSED_WAIT_MS;
+            await assert.rejects(camera.generateStream('offer'), /not asking again/);
+            assert.strictEqual(requests.length, 1);
+
+            now += Camera.STREAM_RATE_LIMITED_WAIT_MS;
+            limited = false;
+            assert.strictEqual((await camera.generateStream('offer')).mediaSessionId, 'm');
+            assert.strictEqual((await camera.generateStream('offer')).mediaSessionId, 'm');
+            assert.strictEqual(requests.length, 3);
+        });
+    } finally {
+        Date.now = realNow;
+    }
+});
+
+test('a stream that fails without an answer from Google is not held back and leaks no token', async () => {
+    const auth = new OAuth2Client('id', 'secret');
+    auth.setCredentials({access_token: TOKEN, refresh_token: 'rt', expiry_date: Date.now() + 3600_000});
+    const camera = webRtcCamera(new SdmClient(auth, 'http://127.0.0.1:1/v1/'), quietLog);
+    for (let i = 0; i < 2; i++) {
+        const error = await camera.generateStream('offer').then(() => assert.fail(), e => e);
+        assert.match(error.message, /^Unable to start stream for Front Door Camera: /);
+        assert.doesNotMatch(error.message, /not asking again/);
+        assert.ok(!require('node:util').inspect(error).includes(TOKEN));
+    }
+});

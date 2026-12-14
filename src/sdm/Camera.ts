@@ -9,11 +9,20 @@ import fs from "fs";
 import path from "path";
 import _ from "lodash";
 import * as Traits from "./Traits";
-import {describeApiError} from "./ApiError";
+import {describeApiError, isRateLimited} from "./ApiError";
 
 export class Camera extends Device {
 
     protected static readonly MAX_EVENT_AGE_SECONDS = 30;
+
+    // After Google refuses a stream, further requests for this camera fail here without
+    // calling Google until the wait is over. The Home app retries a failed live view many
+    // times a second: on 12/11 an unavailable doorbell drew ~50 requests in 30s, and the
+    // resulting HTTP 429s refused streams for the other cameras too.
+    static readonly STREAM_REFUSED_WAIT_MS = 10_000;
+    static readonly STREAM_RATE_LIMITED_WAIT_MS = 60_000;
+
+    private streamRefusal?: {atMs: number, untilMs: number, reason: string};
 
     private image: Buffer | null = null;
 
@@ -96,16 +105,43 @@ export class Camera extends Device {
         }
     }
 
+    /**
+     * Asks Google for a stream. Throws with Google's own reason when it refuses, and for a
+     * short while afterwards throws without asking again (see STREAM_REFUSED_WAIT_MS).
+     */
     async generateStream(params?: string): Promise<GenerateRtspStream | GenerateWebRtcStream | undefined> {
-        if ((await this.getVideoProtocol()) === Traits.ProtocolType.WEB_RTC) {
-            if (!params)
-                throw new Error('Must specify params for WebRTC streams.');
-            return this.executeCommand<CameraLiveStream_GenerateWebRtcStream, GenerateWebRtcStream>(Commands.Constants.CameraLiveStream_GenerateWebRtcStream, {
-                offerSdp: params
-            })
-        } else {
-            return this.executeCommand<null, GenerateRtspStream>(Commands.Constants.CameraLiveStream_GenerateRtspStream)
+        const refusal = this.streamRefusal;
+        const now = Date.now();
+        if (refusal && now < refusal.untilMs) {
+            throw new Error(`Unable to start stream for ${this.getDisplayName()}: Google refused one `
+                + `${Math.round((now - refusal.atMs) / 1000)}s ago (${refusal.reason}); `
+                + `not asking again for ${Math.ceil((refusal.untilMs - now) / 1000)}s.`);
         }
+
+        let result: GenerateRtspStream | GenerateWebRtcStream | undefined;
+        try {
+            if ((await this.getVideoProtocol()) === Traits.ProtocolType.WEB_RTC) {
+                if (!params)
+                    throw new Error('Must specify params for WebRTC streams.');
+                result = await this.executeCommand<CameraLiveStream_GenerateWebRtcStream, GenerateWebRtcStream>(Commands.Constants.CameraLiveStream_GenerateWebRtcStream, {
+                    offerSdp: params
+                }, true);
+            } else {
+                result = await this.executeCommand<null, GenerateRtspStream>(Commands.Constants.CameraLiveStream_GenerateRtspStream, undefined, true);
+            }
+        } catch (error: any) {
+            // Never rethrow the request error itself: it carries the request, Authorization
+            // header included, and the caller logs what it gets. Only an answer from Google
+            // starts the wait; a network failure or a mistake of ours does not.
+            const reason = describeApiError(error);
+            if (error?.response?.status !== undefined) {
+                const waitMs = isRateLimited(error) ? Camera.STREAM_RATE_LIMITED_WAIT_MS : Camera.STREAM_REFUSED_WAIT_MS;
+                this.streamRefusal = {atMs: Date.now(), untilMs: Date.now() + waitMs, reason};
+            }
+            throw new Error(`Unable to start stream for ${this.getDisplayName()}: ${reason}`);
+        }
+        this.streamRefusal = undefined;
+        return result;
     }
 
     async stopStream(id: string): Promise<void> {

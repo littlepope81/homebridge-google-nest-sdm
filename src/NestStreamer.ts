@@ -152,7 +152,7 @@ export class RtspNestStreamer extends NestStreamer {
     async initialize(): Promise<NestStream> {
         const streamInfo = <GenerateRtspStream> await this.camera.generateStream();
         if (!streamInfo) {
-            throw new Error(`Unable to start stream for ${this.camera.getDisplayName()}: no response from the Nest API (this is usually rate limiting — see the error above).`);
+            throw new Error(`Unable to start stream for ${this.camera.getDisplayName()}: Google answered without stream details.`);
         }
         this.token = streamInfo.streamExtensionToken;
         await this.rejectIfTeardownRequested();
